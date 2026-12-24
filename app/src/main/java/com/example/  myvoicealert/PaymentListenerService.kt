@@ -1,129 +1,144 @@
 package com.example.myvoicealert
 
 import android.content.Context
-import android.content.Intent
-import android.os.Bundle
-import android.provider.Settings
+import android.service.notification.NotificationListenerService
+import android.service.notification.StatusBarNotification
 import android.speech.tts.TextToSpeech
-import android.widget.Button
-import android.widget.LinearLayout
-import android.widget.RadioButton
-import android.widget.RadioGroup
-import android.widget.Switch
-import android.widget.TextView
-import androidx.appcompat.app.AppCompatActivity
+import java.util.Locale
+import java.util.regex.Pattern
 
-class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
+class PaymentListenerService : NotificationListenerService(), TextToSpeech.OnInitListener {
 
     private var tts: TextToSpeech? = null
+    private var isTtsReady = false
 
-    override fun onCreate(savedInstanceState: Bundle?) {
-        super.onCreate(savedInstanceState)
+    // শুধুমাত্র সাধারণ PhonePe অ্যাপ (PhonePe Business বাদ দেওয়া হয়েছে)
+    private val phonePePackage = "com.phonepe.app"
 
+    override fun onCreate() {
+        super.onCreate()
         tts = TextToSpeech(this, this)
-        val prefs = getSharedPreferences("VoiceAlertPrefs", Context.MODE_PRIVATE)
-
-        val layout = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            setPadding(50, 70, 50, 50)
-        }
-
-        val title = TextView(this).apply {
-            text = "PhonePe ভয়েস অ্যালার্ট"
-            textSize = 22f
-            setPadding(0, 0, 0, 30)
-        }
-
-        val permissionBtn = Button(this).apply {
-            text = "১. Notification Access পারমিশন অন করুন"
-            setOnClickListener {
-                startActivity(Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS))
-            }
-        }
-
-        val nameSwitch = Switch(this).apply {
-            text = "প্রেরকের নাম বলবে (Sender Name)"
-            textSize = 16f
-            setPadding(0, 40, 0, 30)
-            isChecked = prefs.getBoolean("speak_sender_name", true)
-            setOnCheckedChangeListener { _, isChecked ->
-                prefs.edit().putBoolean("speak_sender_name", isChecked).apply()
-            }
-        }
-
-        val voiceLabel = TextView(this).apply {
-            text = "ভয়েস স্টাইল বেছে নিন (Indian Bangla):"
-            textSize = 16f
-            setPadding(0, 20, 0, 15)
-        }
-
-        val radioGroup = RadioGroup(this)
-
-        val rbNormal = RadioButton(this).apply {
-            id = 101
-            text = "নরমাল বাংলা পুরুষ কণ্ঠ"
-            textSize = 15f
-        }
-        val rbJeet = RadioButton(this).apply {
-            id = 102
-            text = "জিত স্টাইল (এনার্জেটিক)"
-            textSize = 15f
-        }
-        val rbAmitabh = RadioButton(this).apply {
-            id = 103
-            text = "অমিতাভ বচ্চন স্টাইল (ভারী গম্ভীর)"
-            textSize = 15f
-        }
-
-        radioGroup.addView(rbNormal)
-        radioGroup.addView(rbJeet)
-        radioGroup.addView(rbAmitabh)
-
-        when (prefs.getString("voice_style", "normal")) {
-            "jeet" -> radioGroup.check(102)
-            "amitabh" -> radioGroup.check(103)
-            else -> radioGroup.check(101)
-        }
-
-        radioGroup.setOnCheckedChangeListener { _, checkedId ->
-            val selected = when (checkedId) {
-                102 -> "jeet"
-                103 -> "amitabh"
-                else -> "normal"
-            }
-            prefs.edit().putString("voice_style", selected).apply()
-        }
-
-        val testBtn = Button(this).apply {
-            text = "২. ভয়েস টেস্ট করুন"
-            setOnClickListener {
-                val speakName = prefs.getBoolean("speak_sender_name", true)
-                val style = prefs.getString("voice_style", "normal") ?: "normal"
-                val sampleSender = if (speakName) "রাহুল দাস" else null
-                tts?.stop()
-                PaymentListenerService.speakWithStyle(tts, style, "৫০০", sampleSender)
-            }
-        }
-
-        layout.addView(title)
-        layout.addView(permissionBtn)
-        layout.addView(nameSwitch)
-        layout.addView(voiceLabel)
-        layout.addView(radioGroup)
-        layout.addView(testBtn)
-
-        setContentView(layout)
     }
 
     override fun onInit(status: Int) {
         if (status == TextToSpeech.SUCCESS) {
-            PaymentListenerService.setupIndianBengaliMaleVoice(tts)
+            setupIndianBengaliMaleVoice(tts)
+            isTtsReady = true
         }
+    }
+
+    override fun onNotificationPosted(sbn: StatusBarNotification?) {
+        val packageName = sbn?.packageName ?: return
+        if (packageName != phonePePackage) return
+
+        val extras = sbn.notification.extras
+        val title = extras.getString("android.title") ?: ""
+        val text = extras.getCharSequence("android.text")?.toString() ?: ""
+        val fullMessage = "$title $text"
+
+        // শুধু টাকা রিসিভ হলেই অ্যালার্ট দেবে
+        if (fullMessage.contains("received", ignoreCase = true) ||
+            fullMessage.contains("credited", ignoreCase = true) ||
+            fullMessage.contains("paid you", ignoreCase = true)) {
+
+            val amount = extractAmount(fullMessage) ?: return
+            if (!isTtsReady) return
+
+            val prefs = getSharedPreferences("VoiceAlertPrefs", Context.MODE_PRIVATE)
+            val speakSenderName = prefs.getBoolean("speak_sender_name", true)
+            val voiceStyle = prefs.getString("voice_style", "normal") ?: "normal"
+
+            val senderName = if (speakSenderName) extractSenderName(fullMessage) else null
+            speakWithStyle(tts, voiceStyle, amount, senderName)
+        }
+    }
+
+    private fun extractAmount(message: String): String? {
+        val pattern = Pattern.compile("(?:₹|Rs\\.?|INR)\\s*([0-9,]+(?:\\.[0-9]{1,2})?)", Pattern.CASE_INSENSITIVE)
+        val matcher = pattern.matcher(message)
+        return if (matcher.find()) matcher.group(1)?.replace(",", "") else null
+    }
+
+    private fun extractSenderName(message: String): String? {
+        val fromPattern = Pattern.compile(
+            "from\\s+([A-Za-z][A-Za-z\\s\\.]{1,30}?)(?:\\s+(?:via|on|in|to|using|UPI|at|for)|\\.|,|$)",
+            Pattern.CASE_INSENSITIVE
+        )
+        val fromMatcher = fromPattern.matcher(message)
+        if (fromMatcher.find()) return fromMatcher.group(1)?.trim()
+
+        val paidPattern = Pattern.compile(
+            "^([A-Za-z][A-Za-z\\s\\.]{1,30}?)\\s+(?:has\\s+)?paid\\s+you",
+            Pattern.CASE_INSENSITIVE
+        )
+        val paidMatcher = paidPattern.matcher(message.trim())
+        if (paidMatcher.find()) return paidMatcher.group(1)?.trim()
+
+        return null
     }
 
     override fun onDestroy() {
         tts?.stop()
         tts?.shutdown()
         super.onDestroy()
+    }
+
+    companion object {
+        // পিওর ইন্ডিয়ান বাংলা (bn-IN) পুরুষ কণ্ঠ সেট করার ফাংশন
+        fun setupIndianBengaliMaleVoice(tts: TextToSpeech?) {
+            val bnIn = Locale("bn", "IN")
+            tts?.language = bnIn
+
+            val voices = tts?.voices ?: return
+            val bnInVoices = voices.filter {
+                it.locale.language.equals("bn", ignoreCase = true) &&
+                it.locale.country.equals("IN", ignoreCase = true)
+            }
+
+            // Google TTS-এ সাধারণত পুরুষ ভয়েসের নামে 'bnm', 'bnf', 'bng' বা 'male' থাকে
+            val maleVoice = bnInVoices.firstOrNull {
+                val n = it.name.lowercase()
+                n.contains("male") || n.contains("bnm") || n.contains("bng")
+            } ?: bnInVoices.firstOrNull()
+
+            if (maleVoice != null) {
+                tts.voice = maleVoice
+            }
+        }
+
+        // ভয়েস স্টাইল অনুযায়ী পিচ, স্পিড ও বাংলা ডায়ালগ সেট করা
+        fun speakWithStyle(tts: TextToSpeech?, style: String, amount: String, senderName: String?) {
+            val speechText = when (style) {
+                "jeet" -> {
+                    tts?.setPitch(0.85f)
+                    tts?.setSpeechRate(1.02f)
+                    if (!senderName.isNullOrBlank()) {
+                        "বস! ফোনপে-তে $senderName $amount টাকা পাঠিয়েছেন।"
+                    } else {
+                        "বস! ফোনপে-তে $amount টাকা ঢুকেছে।"
+                    }
+                }
+                "amitabh" -> {
+                    tts?.setPitch(0.65f)
+                    tts?.setSpeechRate(0.82f)
+                    if (!senderName.isNullOrBlank()) {
+                        "নমস্কার! আপনার ফোনপে-তে $senderName $amount টাকা জমা করেছেন।"
+                    } else {
+                        "নমস্কার! আপনার ফোনপে-তে $amount টাকা জমা হয়েছে।"
+                    }
+                }
+                else -> {
+                    tts?.setPitch(0.95f)
+                    tts?.setSpeechRate(0.95f)
+                    if (!senderName.isNullOrBlank()) {
+                        "ফোনপে-তে $senderName $amount টাকা দিয়েছেন।"
+                    } else {
+                        "ফোনপে-তে $amount টাকা জমা হয়েছে।"
+                    }
+                }
+            }
+
+            tts?.speak(speechText, TextToSpeech.QUEUE_ADD, null, "PAYMENT_ALERT")
+        }
     }
 }
