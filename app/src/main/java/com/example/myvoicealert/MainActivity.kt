@@ -7,10 +7,11 @@ import android.provider.Settings
 import android.speech.tts.TextToSpeech
 import android.widget.Button
 import android.widget.LinearLayout
+import android.widget.RadioButton
+import android.widget.RadioGroup
 import android.widget.Switch
 import android.widget.TextView
 import androidx.appcompat.app.AppCompatActivity
-import java.util.Locale
 
 class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
 
@@ -24,13 +25,13 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
 
         val layout = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(50, 80, 50, 50)
+            setPadding(50, 70, 50, 50)
         }
 
         val title = TextView(this).apply {
-            text = "PhonePe & SmartHub ভয়েস অ্যালার্ট"
+            text = "PhonePe ভয়েস অ্যালার্ট"
             textSize = 22f
-            setPadding(0, 0, 0, 40)
+            setPadding(0, 0, 0, 30)
         }
 
         val permissionBtn = Button(this).apply {
@@ -43,29 +44,72 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
         val nameSwitch = Switch(this).apply {
             text = "প্রেরকের নাম বলবে (Sender Name)"
             textSize = 16f
-            setPadding(0, 50, 0, 50)
+            setPadding(0, 40, 0, 30)
             isChecked = prefs.getBoolean("speak_sender_name", true)
             setOnCheckedChangeListener { _, isChecked ->
                 prefs.edit().putBoolean("speak_sender_name", isChecked).apply()
             }
         }
 
+        val voiceLabel = TextView(this).apply {
+            text = "ভয়েস স্টাইল বেছে নিন (Indian Bangla):"
+            textSize = 16f
+            setPadding(0, 20, 0, 15)
+        }
+
+        val radioGroup = RadioGroup(this)
+
+        val rbNormal = RadioButton(this).apply {
+            id = 101
+            text = "নরমাল বাংলা পুরুষ কণ্ঠ"
+            textSize = 15f
+        }
+        val rbJeet = RadioButton(this).apply {
+            id = 102
+            text = "জিত স্টাইল (এনার্জেটিক)"
+            textSize = 15f
+        }
+        val rbAmitabh = RadioButton(this).apply {
+            id = 103
+            text = "অমিতাভ বচ্চন স্টাইল (ভারী গম্ভীর)"
+            textSize = 15f
+        }
+
+        radioGroup.addView(rbNormal)
+        radioGroup.addView(rbJeet)
+        radioGroup.addView(rbAmitabh)
+
+        when (prefs.getString("voice_style", "normal")) {
+            "jeet" -> radioGroup.check(102)
+            "amitabh" -> radioGroup.check(103)
+            else -> radioGroup.check(101)
+        }
+
+        radioGroup.setOnCheckedChangeListener { _, checkedId ->
+            val selected = when (checkedId) {
+                102 -> "jeet"
+                103 -> "amitabh"
+                else -> "normal"
+            }
+            prefs.edit().putString("voice_style", selected).apply()
+        }
+
         val testBtn = Button(this).apply {
             text = "২. ভয়েস টেস্ট করুন"
             setOnClickListener {
                 val speakName = prefs.getBoolean("speak_sender_name", true)
-                val sampleText = if (speakName) {
-                    "ফোনপে-এ রাহুল দাস ৫০০ টাকা দিয়েছেন"
-                } else {
-                    "ফোনপে-এ ৫০০ টাকা জমা হয়েছে"
-                }
-                tts?.speak(sampleText, TextToSpeech.QUEUE_FLUSH, null, "TEST_VOICE")
+                val style = prefs.getString("voice_style", "normal") ?: "normal"
+                val sampleSender = if (speakName) "রাহুল দাস" else null
+                tts?.stop()
+                PaymentListenerService.speakWithStyle(tts, style, "৫০০", sampleSender)
             }
         }
 
         layout.addView(title)
         layout.addView(permissionBtn)
         layout.addView(nameSwitch)
+        layout.addView(voiceLabel)
+        layout.addView(radioGroup)
         layout.addView(testBtn)
 
         setContentView(layout)
@@ -73,10 +117,7 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
 
     override fun onInit(status: Int) {
         if (status == TextToSpeech.SUCCESS) {
-            val result = tts?.setLanguage(Locale("bn", "IN"))
-            if (result == TextToSpeech.LANG_MISSING_DATA || result == TextToSpeech.LANG_NOT_SUPPORTED) {
-                tts?.setLanguage(Locale("en", "IN"))
-            }
+            PaymentListenerService.setupIndianBengaliMaleVoice(tts)
         }
     }
 
