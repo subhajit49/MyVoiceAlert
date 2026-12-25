@@ -2,6 +2,7 @@ package com.example.myvoicealert
 
 import android.content.Context
 import android.content.Intent
+import android.net.Uri
 import android.os.Bundle
 import android.provider.Settings
 import android.speech.tts.TextToSpeech
@@ -29,7 +30,7 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
         }
 
         val title = TextView(this).apply {
-            text = "PhonePe ভয়েস অ্যালার্ট"
+            text = "PhonePe ভয়েস ও স্ক্রিন অ্যালার্ট"
             textSize = 22f
             setPadding(0, 0, 0, 30)
         }
@@ -41,8 +42,19 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
             }
         }
 
+        val overlayBtn = Button(this).apply {
+            text = "২. লক স্ক্রিন পপ-আপ পারমিশন অন করুন"
+            setOnClickListener {
+                val intent = Intent(
+                    Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
+                    Uri.parse("package:$packageName")
+                )
+                startActivity(intent)
+            }
+        }
+
         val nameSwitch = Switch(this).apply {
-            text = "প্রেরকের নাম বলবে (Sender Name)"
+            text = "ভয়েসে প্রেরকের নাম বলবে (Sender Name)"
             textSize = 16f
             setPadding(0, 40, 0, 30)
             isChecked = prefs.getBoolean("speak_sender_name", true)
@@ -95,18 +107,31 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
         }
 
         val testBtn = Button(this).apply {
-            text = "২. ভয়েস টেস্ট করুন"
+            text = "৩. ভয়েস ও কমলা স্ক্রিন টেস্ট করুন"
             setOnClickListener {
                 val speakName = prefs.getBoolean("speak_sender_name", true)
                 val style = prefs.getString("voice_style", "normal") ?: "normal"
-                val sampleSender = if (speakName) "রাহুল দাস" else null
+                val sampleSender = "RAJESH MAINAN"
+
                 tts?.stop()
-                PaymentListenerService.speakWithStyle(tts, style, "৫০০", sampleSender)
+                PaymentListenerService.speakWithStyle(
+                    tts,
+                    style,
+                    "510",
+                    if (speakName) sampleSender else null
+                )
+
+                val popupIntent = Intent(this@MainActivity, PaymentPopupActivity::class.java).apply {
+                    putExtra("amount", "510")
+                    putExtra("sender", sampleSender)
+                }
+                startActivity(popupIntent)
             }
         }
 
         layout.addView(title)
         layout.addView(permissionBtn)
+        layout.addView(overlayBtn)
         layout.addView(nameSwitch)
         layout.addView(voiceLabel)
         layout.addView(radioGroup)
