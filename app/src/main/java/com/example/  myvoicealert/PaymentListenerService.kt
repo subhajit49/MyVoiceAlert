@@ -11,8 +11,6 @@ class PaymentListenerService : NotificationListenerService(), TextToSpeech.OnIni
 
     private var tts: TextToSpeech? = null
     private var isTtsReady = false
-
-    // শুধুমাত্র সাধারণ PhonePe অ্যাপ (PhonePe Business বাদ দেওয়া হয়েছে)
     private val phonePePackage = "com.phonepe.app"
 
     override fun onCreate() {
@@ -32,23 +30,32 @@ class PaymentListenerService : NotificationListenerService(), TextToSpeech.OnIni
         if (packageName != phonePePackage) return
 
         val extras = sbn.notification.extras
-        val title = extras.getString("android.title") ?: ""
+        val title = extras.getCharSequence("android.title")?.toString() ?: ""
         val text = extras.getCharSequence("android.text")?.toString() ?: ""
-        val fullMessage = "$title $text"
+        val bigText = extras.getCharSequence("android.bigText")?.toString() ?: ""
+
+        // bigText থাকলে সেটা নেবে, না থাকলে সাধারণ text নেবে
+        val bodyText = if (bigText.isNotBlank()) bigText else text
+        val fullMessage = "$title $bodyText"
 
         // শুধু টাকা রিসিভ হলেই অ্যালার্ট দেবে
         if (fullMessage.contains("received", ignoreCase = true) ||
+            fullMessage.contains("has sent", ignoreCase = true) ||
             fullMessage.contains("credited", ignoreCase = true) ||
             fullMessage.contains("paid you", ignoreCase = true)) {
 
             val amount = extractAmount(fullMessage) ?: return
-            if (!isTtsReady) return
+
+            if (!isTtsReady) {
+                tts = TextToSpeech(this, this)
+                return
+            }
 
             val prefs = getSharedPreferences("VoiceAlertPrefs", Context.MODE_PRIVATE)
             val speakSenderName = prefs.getBoolean("speak_sender_name", true)
             val voiceStyle = prefs.getString("voice_style", "normal") ?: "normal"
 
-            val senderName = if (speakSenderName) extractSenderName(fullMessage) else null
+            val senderName = if (speakSenderName) extractSenderName(bodyText) else null
             speakWithStyle(tts, voiceStyle, amount, senderName)
         }
     }
@@ -59,19 +66,31 @@ class PaymentListenerService : NotificationListenerService(), TextToSpeech.OnIni
         return if (matcher.find()) matcher.group(1)?.replace(",", "") else null
     }
 
-    private fun extractSenderName(message: String): String? {
-        val fromPattern = Pattern.compile(
-            "from\\s+([A-Za-z][A-Za-z\\s\\.]{1,30}?)(?:\\s+(?:via|on|in|to|using|UPI|at|for)|\\.|,|$)",
+    private fun extractSenderName(bodyText: String): String? {
+        val cleanBody = bodyText.trim()
+
+        // ফরম্যাট ১: "RAJESH MAINAN has sent ₹510 to your bank account..."
+        val sentPattern = Pattern.compile(
+            "^([A-Za-z][A-Za-z\\s\\.]{1,35}?)\\s+has\\s+sent",
             Pattern.CASE_INSENSITIVE
         )
-        val fromMatcher = fromPattern.matcher(message)
+        val sentMatcher = sentPattern.matcher(cleanBody)
+        if (sentMatcher.find()) return sentMatcher.group(1)?.trim()
+
+        // ফরম্যাট ২: "Received ₹500 from Rahul Das via UPI"
+        val fromPattern = Pattern.compile(
+            "from\\s+([A-Za-z][A-Za-z\\s\\.]{1,35}?)(?:\\s+(?:via|on|in|to|using|UPI|at|for)|\\.|,|$)",
+            Pattern.CASE_INSENSITIVE
+        )
+        val fromMatcher = fromPattern.matcher(cleanBody)
         if (fromMatcher.find()) return fromMatcher.group(1)?.trim()
 
+        // ফরম্যাট ৩: "Rahul Das paid you ₹500"
         val paidPattern = Pattern.compile(
-            "^([A-Za-z][A-Za-z\\s\\.]{1,30}?)\\s+(?:has\\s+)?paid\\s+you",
+            "^([A-Za-z][A-Za-z\\s\\.]{1,35}?)\\s+(?:has\\s+)?paid\\s+you",
             Pattern.CASE_INSENSITIVE
         )
-        val paidMatcher = paidPattern.matcher(message.trim())
+        val paidMatcher = paidPattern.matcher(cleanBody)
         if (paidMatcher.find()) return paidMatcher.group(1)?.trim()
 
         return null
@@ -84,7 +103,6 @@ class PaymentListenerService : NotificationListenerService(), TextToSpeech.OnIni
     }
 
     companion object {
-        // পিওর ইন্ডিয়ান বাংলা (bn-IN) পুরুষ কণ্ঠ সেট করার ফাংশন
         fun setupIndianBengaliMaleVoice(tts: TextToSpeech?) {
             val bnIn = Locale("bn", "IN")
             tts?.language = bnIn
@@ -95,7 +113,6 @@ class PaymentListenerService : NotificationListenerService(), TextToSpeech.OnIni
                 it.locale.country.equals("IN", ignoreCase = true)
             }
 
-            // Google TTS-এ সাধারণত পুরুষ ভয়েসের নামে 'bnm', 'bnf', 'bng' বা 'male' থাকে
             val maleVoice = bnInVoices.firstOrNull {
                 val n = it.name.lowercase()
                 n.contains("male") || n.contains("bnm") || n.contains("bng")
@@ -106,7 +123,6 @@ class PaymentListenerService : NotificationListenerService(), TextToSpeech.OnIni
             }
         }
 
-        // ভয়েস স্টাইল অনুযায়ী পিচ, স্পিড ও বাংলা ডায়ালগ সেট করা
         fun speakWithStyle(tts: TextToSpeech?, style: String, amount: String, senderName: String?) {
             val speechText = when (style) {
                 "jeet" -> {
